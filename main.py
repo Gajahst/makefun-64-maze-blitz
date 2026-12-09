@@ -1,43 +1,52 @@
 import os
-from heapq import heappush, heappop
+from _heapq import heappush, heappop
 
 T01 = bytes.maketrans(b'.SE#\n', b'11100')
 TB = bytes.maketrans(b'.SE#\n', b'\x01\x01\x01\x00\x00')
+T10 = bytes.maketrans(b'01', b'\x00\x01')
 
 
 def bits(W, U, sb, eb):
-    # layer-by-layer BFS on a bitboard: one bit per cell, rows W = C+1 wide
-    # (the newline column is a wall, so rows never run together)
-    f = 1 << sb
-    U ^= f
-    e = 1 << eb
-    d = 0
-    while f:
-        d += 1
-        f = (f << 1 | f >> 1 | f << W | f >> W) & U
-        if f & e:
+    # Bidirectional layer-by-layer BFS on a bitboard: one bit per cell, rows
+    # W = C+1 bits wide (the newline column is a wall, so rows never run
+    # together and nothing wraps). a grows from one end, b from the other;
+    # U holds the open cells neither side has reached. When a's raw
+    # neighbourhood touches b's frontier the two searches meet: d steps.
+    a = 1 << sb
+    b = 1 << eb
+    U ^= a | b
+    d = 1
+    while True:
+        x = a << 1 | a >> 1 | a << W | a >> W
+        if x & b:
             return d
-        U ^= f
-    return -1
+        a = x & U
+        if not a:
+            return -1
+        U ^= a
+        d += 1
+        x = b << 1 | b >> 1 | b << W | b >> W
+        if x & a:
+            return d
+        b = x & U
+        if not b:
+            return -1
+        U ^= b
+        d += 1
 
 
-def jump(W, blk):
+def jump(W, blk, hv, vv, n):
     # Dijkstra over junction cells; straight 1-wide corridor runs are
-    # skipped in one find() call with their length as the edge weight
-    o = b'\x00' * W + blk.translate(TB) + b'\x00' * W
-    n = len(o)
+    # skipped in one find() call with their length as the edge weight.
+    # hv / vv: bitboards of horizontal / vertical corridor cells (S, E cleared).
+    z = b'\x00' * W
+    o = z + blk.translate(TB) + z
     s = blk.find(b'S') + W
     e = blk.find(b'E') + W
-    a = int.from_bytes(o)
-    up = int.from_bytes(o[W:] + b'\x00' * W)
-    dn = int.from_bytes(b'\x00' * W + o[:-W])
-    lf = int.from_bytes(o[1:] + b'\x00')
-    rt = int.from_bytes(b'\x00' + o[:-1])
-    hb = bytearray((a & ~(up | dn)).to_bytes(n))
-    vb = bytearray((a & ~(lf | rt)).to_bytes(n))
-    hb[s] = hb[e] = vb[s] = vb[e] = 0
-    hf = bytes(hb)
-    vcols = [bytes(vb[c::W]) for c in range(W)]
+    hf = z + format(hv, '0%db' % n).encode().translate(T10) + z
+    vb = z + format(vv, '0%db' % n).encode().translate(T10) + z
+    vcols = [vb[c::W] for c in range(W)]
+    n += W + W
     dist = [1 << 30] * n
     dist[s] = 0
     h = [s]
@@ -123,21 +132,29 @@ def solve(data):
         if eb < sb:
             sb, eb = eb, sb
         U = int(blk.translate(T01), 2)
-        corr = (U & ~(U << W | U >> W)) | (U & ~(U << 1 | U >> 1))
-        if (U.bit_count() - corr.bit_count()) * 100 < 31 * U.bit_count():
-            out.append(jump(W, blk))
+        hv = U & ~(U << W | U >> W)
+        vv = U & ~(U << 1 | U >> 1)
+        # mostly corridors (fewer than 31% junction cells): skip runs
+        if (U.bit_count() - (hv | vv).bit_count()) * 100 < 31 * U.bit_count():
+            m = ~(1 << sb | 1 << eb)
+            out.append(jump(W, blk, hv & m, vv & m, L + 1))
         else:
             out.append(bits(W, U, sb, eb))
     return out
 
 
 def main():
-    name = os.listdir('/input')[0]
-    with open('/input/' + name, 'rb') as fh:
+    # the grader mounts the test at /input and collects /output; the kit's
+    # local process driver passes the same folders in these variables
+    env = os.environ
+    idir = env.get('MAKEFUN_INPUT_DIR', '/input')
+    odir = env.get('MAKEFUN_OUTPUT_DIR', '/output')
+    name = os.listdir(idir)[0]
+    with open(idir + '/' + name, 'rb') as fh:
         data = fh.read()
     out = solve(data)
-    os.makedirs('/output', exist_ok=True)
-    with open('/output/' + name[:-3] + '.out', 'w') as fh:
+    os.makedirs(odir, exist_ok=True)
+    with open(odir + '/' + name[:-3] + '.out', 'w') as fh:
         fh.write('\n'.join(map(str, out)) + '\n')
 
 
